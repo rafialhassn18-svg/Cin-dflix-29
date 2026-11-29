@@ -1,4 +1,4 @@
-// CineFlex scraper for Nuvio (Legacy tpk / plugin runtime).  v1.3.7
+// CineFlex scraper for Nuvio (Legacy tpk / plugin runtime).  v1.3.8
 // Sources: CineplexBD (new server), FTPBD (open folder listings), ShowTime (ISP-only).  Movies and series.
 //
 // New CineplexBD server (http://103.136.200.66):
@@ -706,8 +706,18 @@ function seriesStreamsCx(info, season, episode, forcedId) {
   }).catch(function (e) { DBG.push("CX series error: " + (e && e.message)); return []; });
 }
 
+// every source reports into PARTS as soon as it is done, so a slow source can never hold back a fast one
+var PARTS = [[], [], []];
+function partsList() { return PARTS[0].concat(PARTS[1]).concat(PARTS[2]); }
+function keepPart(i, p) {
+  return p.then(function (r) { PARTS[i] = r || []; return PARTS[i]; }, function () { return []; });
+}
 function seriesStreams(info, season, episode) {
-  return Promise.all([seriesStreamsCx(info, season, episode), within(ftpSeries(info, season, episode), FTP_DEADLINE, "FTP series"), seriesStreamsSt(info, season, episode)]).then(function (r) {
+  return Promise.all([
+    keepPart(0, seriesStreamsCx(info, season, episode)),
+    keepPart(1, within(ftpSeries(info, season, episode), FTP_DEADLINE, "FTP series")),
+    keepPart(2, seriesStreamsSt(info, season, episode))
+  ]).then(function (r) {
     return r[0].concat(r[1]).concat(r[2]);
   });
 }
@@ -752,7 +762,7 @@ function directStreams(cpx, season, episode) {
 function debugStream() {
   try { console.log("[CineFlex] " + DBG.join(" | ")); } catch (e) {}
   // DIAGNOSIS BUILD: when nothing was found, show "CineFlex debug" rows; the reason is in the NAME so every app shows it
-  var rows = [{ name: "CineFlex debug v1.3.7", title: DBG.join(" | ").slice(0, 600), quality: "480p", url: CX + "/debug.mp4", headers: { "User-Agent": UA } }];
+  var rows = [{ name: "CineFlex debug v1.3.8", title: DBG.join(" | ").slice(0, 600), quality: "480p", url: CX + "/debug.mp4", headers: { "User-Agent": UA } }];
   DBG.slice(0, 7).forEach(function (line, i) {
     rows.push({ name: "dbg" + (i + 1) + ": " + String(line).slice(0, 110), title: String(line).slice(0, 300), quality: "480p", url: CX + "/debug" + (i + 1) + ".mp4", headers: { "User-Agent": UA } });
   });
@@ -772,7 +782,7 @@ function libraryTitle(cpx) {
 }
 
 function getStreamsInner(tmdbId, mediaType, season, episode) {
-  DBG = []; SCLOG = [];
+  DBG = []; SCLOG = []; PARTS = [[], [], []];
   CK = {}; CK_TIME = 0; // fresh cookies for every request, as before (the server resets them every 6 h)
   var isMovie = mediaType === "movie";
   var cpx = parseCpx(tmdbId);
@@ -810,12 +820,17 @@ function getStreams(tmdbId, mediaType, season, episode) {
   try { work = Promise.resolve(getStreamsInner(tmdbId, mediaType, season, episode)); }
   catch (e) { DBG.push("crash: " + (e && e.message)); work = Promise.resolve([]); }
   work = work.catch(function (e) { DBG.push("error: " + (e && e.message)); return []; });
+  // Nuvio Legacy (TV) decides after ~4.5 s; a desktop/browser host waits longer, so give slow FTP folders more time there
+  var ua = ""; try { ua = String((typeof navigator !== "undefined" && navigator.userAgent) || ""); } catch (e) {}
+  var CAP = (ua && !/Tizen|SMART-?TV|NetCast|Web0S/i.test(ua)) ? 9000 : 3800;
   var timer = new Promise(function (resolve) {
-    setTimeout(function () { DBG.push("gave up after 3.8 s"); resolve(null); }, 3800);
+    setTimeout(function () { DBG.push("gave up after " + CAP + " ms"); resolve(null); }, CAP);
   });
   return Promise.race([work, timer]).then(function (out) {
-    DBG.push("sc: " + SCLOG.join("/")); DBG.push("took " + (Date.now() - t0) + " ms");
+    DBG.push("sc: " + SCLOG.join("/")); DBG.push("took " + (Date.now() - t0) + " ms, cap " + CAP + (ua ? ", ua" : ", no ua"));
     if (out && out.length) return out;
+    var part = partsList();
+    if (part.length) { DBG.push("partial: " + part.length); return part; } // the sources that were ready in time
     return debugStream();
   });
 }
