@@ -1,4 +1,4 @@
-// CineFlex scraper for Nuvio (Legacy tpk / plugin runtime).  v1.3.6
+// CineFlex scraper for Nuvio (Legacy tpk / plugin runtime).  v1.3.7
 // Sources: CineplexBD (new server), FTPBD (open folder listings), ShowTime (ISP-only).  Movies and series.
 //
 // New CineplexBD server (http://103.136.200.66):
@@ -751,8 +751,12 @@ function directStreams(cpx, season, episode) {
 
 function debugStream() {
   try { console.log("[CineFlex] " + DBG.join(" | ")); } catch (e) {}
-  // DIAGNOSIS BUILD: when nothing was found, show one "CineFlex debug" row whose text says why
-  return [{ name: "CineFlex debug", title: "v1.3.6 " + DBG.join(" | ").slice(0, 600), quality: "480p", url: CX + "/debug.mp4", headers: { "User-Agent": UA } }];
+  // DIAGNOSIS BUILD: when nothing was found, show "CineFlex debug" rows; the reason is in the NAME so every app shows it
+  var rows = [{ name: "CineFlex debug v1.3.7", title: DBG.join(" | ").slice(0, 600), quality: "480p", url: CX + "/debug.mp4", headers: { "User-Agent": UA } }];
+  DBG.slice(0, 7).forEach(function (line, i) {
+    rows.push({ name: "dbg" + (i + 1) + ": " + String(line).slice(0, 110), title: String(line).slice(0, 300), quality: "480p", url: CX + "/debug" + (i + 1) + ".mp4", headers: { "User-Agent": UA } });
+  });
+  return rows;
 }
 
 // the title of a Cineplex library item, read from the add-on's own meta file (name, year)
