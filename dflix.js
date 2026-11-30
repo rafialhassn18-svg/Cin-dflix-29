@@ -1,4 +1,4 @@
-// CineFlex scraper for Nuvio (Legacy tpk / plugin runtime).  v1.3.11
+// CineFlex scraper for Nuvio (Legacy tpk / plugin runtime).  v1.3.12
 // Sources: CineplexBD (new server), FTPBD (open folder listings), ShowTime (ISP-only).  Movies and series.
 //
 // New CineplexBD server (http://103.136.200.66):
@@ -537,29 +537,37 @@ function cxMovieLinks(id) {
 
 // Cineplex first: its links are listed before the other sources
 function movieStreams(info) {
-  return Promise.all([searchCxFuzzy(info, function (l) {
+  var GEN = CURGEN;
+  // Cineplex, ShowTime and FTP run as three separate chains: the slowest one can no longer hold back the others
+  var cxP = searchCxFuzzy(info, function (l) {
     return l.some(function (h) { return !h.series && titleMatches(h.title, h.year, info.name, info.year); });
-  }), searchSt(info.name), within(ftpMovie(info), FTP_DEADLINE, "FTP movie")]).then(function (res) {
-    var cxHits = res[0].filter(function (h) { return !h.series && titleMatches(h.title, h.year, info.name, info.year); }).slice(0, 3);
+  }).then(function (hits) {
+    var cxHits = hits.filter(function (h) { return !h.series && titleMatches(h.title, h.year, info.name, info.year); }).slice(0, 3);
     var mmid = manualId(MANUAL_MOVIE, info);
     if (mmid && !cxHits.some(function (h) { return String(h.id) === String(mmid); })) cxHits.unshift({ id: mmid, series: false, title: info.name, year: info.year, category: "" });
     DBG.push("CX movie hits: " + cxHits.length);
-    var others = [];
-    res[1].files.filter(function (h) { return titleMatches(h.title, null, info.name, info.year); }).forEach(function (h) {
-      others.push(makeStream("ShowTime", h.url, h.title + (h.size ? " · " + h.size : ""), false));
-    });
-    others = others.concat(res[2]);
     return Promise.all(cxHits.map(function (hit) {
       return cxMovieLinks(hit.id).then(function (urls) {
-        return urls.map(function (u) { return makeStream("CineplexBD", u, hit.title + (hit.category ? " · " + hit.category : ""), true); });
+        return urls.map(function (u) { return makeStream("CineplexBD", u, hit.title + (hit.category ? " \u00b7 " + hit.category : ""), true); });
       });
     })).then(function (lists) {
       var cx = [].concat.apply([], lists);
       // the cookies are only known once the pages were read: stamp them on every CineplexBD stream
       cx.forEach(function (s) { if (s.headers && ckString()) s.headers["Cookie"] = ckString(); });
-      // same order as before: other sources first, Cineplex after them
-      return others.concat(cx);
+      return cx;
     });
+  });
+  var stP = searchSt(info.name).then(function (r) {
+    var out = [];
+    (r && r.files || []).filter(function (h) { return titleMatches(h.title, null, info.name, info.year); }).forEach(function (h) {
+      out.push(makeStream("ShowTime", h.url, h.title + (h.size ? " \u00b7 " + h.size : ""), false));
+    });
+    return out;
+  });
+  var ftpP = within(ftpMovie(info), FTP_DEADLINE, "FTP movie");
+  // slots: 0 = ShowTime, 1 = FTP, 2 = Cineplex  ->  same order as before (other sources first, Cineplex after them)
+  return Promise.all([keepPart(0, stP, GEN, "ST"), keepPart(1, ftpP, GEN, "FTP"), keepPart(2, cxP, GEN, "Cineplex")]).then(function (r) {
+    return r[0].concat(r[1]).concat(r[2]);
   });
 }
 
@@ -710,10 +718,10 @@ function seriesStreamsCx(info, season, episode, forcedId) {
 var PARTS = [[], [], []];
 function partsList() { return PARTS[0].concat(PARTS[1]).concat(PARTS[2]); }
 var T0 = 0, SRCN = ["Cineplex", "FTP", "ST"], FIRSTHIT = false, ONFIRST = null, CURGEN = 0, CACHE = {};
-function keepPart(i, p, gen) {
+function keepPart(i, p, gen, label) {
   return p.then(function (r) {
     if (gen !== CURGEN) return r || [];            // an older request that is still finishing must not touch the new one
-    PARTS[i] = r || []; DBG.push(SRCN[i] + " done " + (Date.now() - T0) + " ms, " + PARTS[i].length + " link");
+    PARTS[i] = r || []; DBG.push((label || SRCN[i]) + " done " + (Date.now() - T0) + " ms, " + PARTS[i].length + " link");
     if (PARTS[i].length && !FIRSTHIT) { FIRSTHIT = true; try { if (ONFIRST) ONFIRST(); } catch (e) {} } // first links are in: do not wait for the slowest source
     return r || [];
   }, function () { return []; });
@@ -769,7 +777,7 @@ function directStreams(cpx, season, episode) {
 function debugStream() {
   try { console.log("[CineFlex] " + DBG.join(" | ")); } catch (e) {}
   // DIAGNOSIS BUILD: when nothing was found, show "CineFlex debug" rows; the reason is in the NAME so every app shows it
-  var rows = [{ name: "CineFlex debug v1.3.11", title: DBG.join(" | ").slice(0, 600), quality: "480p", url: CX + "/debug.mp4", headers: { "User-Agent": UA } }];
+  var rows = [{ name: "CineFlex debug v1.3.12", title: DBG.join(" | ").slice(0, 600), quality: "480p", url: CX + "/debug.mp4", headers: { "User-Agent": UA } }];
   DBG.slice(0, 7).forEach(function (line, i) {
     rows.push({ name: "dbg" + (i + 1) + ": " + String(line).slice(0, 110), title: String(line).slice(0, 300), quality: "480p", url: CX + "/debug" + (i + 1) + ".mp4", headers: { "User-Agent": UA } });
   });
