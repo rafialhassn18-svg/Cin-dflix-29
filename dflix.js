@@ -1,4 +1,4 @@
-// CineFlex scraper for Nuvio (Legacy tpk / plugin runtime).  v1.3.12
+// CineFlex scraper for Nuvio (Legacy tpk / plugin runtime).  v1.3.14
 // Sources: CineplexBD (new server), FTPBD (open folder listings), ShowTime (ISP-only).  Movies and series.
 //
 // New CineplexBD server (http://103.136.200.66):
@@ -554,7 +554,18 @@ function movieStreams(info) {
       var cx = [].concat.apply([], lists);
       // the cookies are only known once the pages were read: stamp them on every CineplexBD stream
       cx.forEach(function (s) { if (s.headers && ckString()) s.headers["Cookie"] = ckString(); });
-      return cx;
+      // probe the first link the way the player will ask for it, and show the answer in the source title
+      if (!cx.length) return cx;
+      var ps = cx[0], ph = {}; for (var k in ps.headers) ph[k] = ps.headers[k]; ph["Range"] = "bytes=0-1";
+      return Promise.race([fetch(ps.url, { headers: ph }), new Promise(function (_, rej) { setTimeout(function () { rej(new Error("probe timeout")); }, 2500); })])
+        .then(function (r) {
+          DBG.push("CX probe: HTTP " + r.status);
+          // a link the server refuses would only make auto-play fail: leave it out so the next source is tried first
+          if (r.status >= 400) return [];
+          cx.forEach(function (s) { s.title += " \u00b7 probe " + r.status; });
+          return cx;
+        })
+        .catch(function (e) { DBG.push("CX probe error: " + (e && e.message) + " -> Cineplex link dropped"); return []; });
     });
   });
   var stP = searchSt(info.name).then(function (r) {
@@ -777,7 +788,7 @@ function directStreams(cpx, season, episode) {
 function debugStream() {
   try { console.log("[CineFlex] " + DBG.join(" | ")); } catch (e) {}
   // DIAGNOSIS BUILD: when nothing was found, show "CineFlex debug" rows; the reason is in the NAME so every app shows it
-  var rows = [{ name: "CineFlex debug v1.3.12", title: DBG.join(" | ").slice(0, 600), quality: "480p", url: CX + "/debug.mp4", headers: { "User-Agent": UA } }];
+  var rows = [{ name: "CineFlex debug v1.3.14", title: DBG.join(" | ").slice(0, 600), quality: "480p", url: CX + "/debug.mp4", headers: { "User-Agent": UA } }];
   DBG.slice(0, 7).forEach(function (line, i) {
     rows.push({ name: "dbg" + (i + 1) + ": " + String(line).slice(0, 110), title: String(line).slice(0, 300), quality: "480p", url: CX + "/debug" + (i + 1) + ".mp4", headers: { "User-Agent": UA } });
   });
