@@ -1,4 +1,4 @@
-// CineFlex scraper for Nuvio (Legacy tpk / plugin runtime).  v1.3.14
+// CineFlex scraper for Nuvio (Legacy tpk / plugin runtime).  v1.3.16
 // Sources: CineplexBD (new server), FTPBD (open folder listings), ShowTime (ISP-only).  Movies and series.
 //
 // New CineplexBD server (http://103.136.200.66):
@@ -32,15 +32,17 @@ var CK = {}; // cookies the new server hands out (hlse / hlsk / REDFORCE ... wha
 var CK_TIME = 0;
 var COOKIE_ATTR = /^(path|domain|expires|max-age|samesite|secure|httponly|priority|partitioned)$/i;
 
-function ckString() {
-  return Object.keys(CK).map(function (k) { return k + "=" + CK[k]; }).join("; ");
+function ckString(jar) {
+  var o = jar || CK;
+  return Object.keys(o).map(function (k) { return k + "=" + o[k]; }).join("; ");
 }
 
-function ckNames() { return Object.keys(CK).join(","); }
+function ckNames(jar) { return Object.keys(jar || CK).join(","); }
 
 var SCLOG = []; // for each response: how many Set-Cookie names the runtime showed us (shown in the source title)
 
-function grabCookies(r) {
+function grabCookies(r, jar) {
+  var T = jar || CK;
   try {
     // different runtimes expose Set-Cookie in different ways: try them all and merge
     var parts = [], h = r && r.headers;
@@ -52,7 +54,7 @@ function grabCookies(r) {
     var names = sc ? sc.split(/,\s*(?=[A-Za-z0-9_\-]+=)/).map(function (c) { return String(c).split("=")[0].trim(); }) : [];
     SCLOG.push(names.length ? names.join("+") : "none");
     var re = /(hlse|hlsk|REDFORCE)=([^;,\s]+)/g, m;
-    while ((m = re.exec(sc))) { CK[m[1]] = m[2]; CK_TIME = Date.now(); }
+    while ((m = re.exec(sc))) { T[m[1]] = m[2]; CK_TIME = Date.now(); }
     return !!sc;
   } catch (e) { return false; }
 }
@@ -67,16 +69,16 @@ function timedFetch(url, opts) {
   return fetch(url, opts || {});
 }
 
-function getText(url) {
+function getText(url, jar) {
   var isCx = url.indexOf(CX) === 0;
   var h = {};
   if (isCx) {
     h["User-Agent"] = UA;
     h["Accept"] = "text/html,application/json,*/*";
-    if (ckString()) h["Cookie"] = ckString();
+    if (ckString(jar)) h["Cookie"] = ckString(jar);
   }
   return timedFetch(url, { headers: h }).then(function (r) {
-    if (isCx) grabCookies(r);
+    if (isCx) grabCookies(r, jar);
     if (!r.ok) throw new Error("HTTP " + r.status);
     return r.text();
   });
@@ -145,14 +147,14 @@ function cxVideos(html, base) {
   return out.map(fix).filter(function (u) { if (seen[u]) return false; seen[u] = 1; return true; });
 }
 
-function makeStream(label, url, title, withHeaders) {
+function makeStream(label, url, title, withHeaders, jar) {
   // quality from the title, else from the file name in the link; Cineplex links without any -> HD
   var q = (String(title).match(QUALITY) || [])[1] || (String(url).match(QUALITY) || [])[1] || (label === "CineplexBD" ? "HD" : "Unknown");
-  if (withHeaders && ckNames()) title = title + " · ck:" + ckNames() + " · sc:" + SCLOG.join("/");
+  if (withHeaders && ckNames(jar)) title = title + " · ck:" + ckNames(jar) + " · sc:" + SCLOG.join("/");
   var s = { name: label, title: title, quality: /^\d+p$/i.test(q) ? q.toLowerCase() : q.toUpperCase(), url: url };
   if (withHeaders) {
     s.headers = { "User-Agent": UA, "Referer": CX + "/" };
-    if (ckString()) s.headers["Cookie"] = ckString();
+    if (ckString(jar)) s.headers["Cookie"] = ckString(jar);
   }
   return s;
 }
@@ -525,13 +527,13 @@ function ftpSeries(info, season, episode) {
 
 // ---- movies ------------------------------------------------------------------------------------
 // all playable links of one Cineplex movie (player.php holds the signed mp4; view.php as a fallback)
-function cxMovieLinks(id) {
+function cxMovieLinks(id, jar) {
   var href = CX + "/player.php?id=" + id;
-  return getText(href).then(function (html) {
+  return getText(href, jar).then(function (html) {
     var urls = cxVideos(html, href);
     if (urls.length) return urls;
     var v = CX + "/view.php?id=" + id;
-    return getText(v).then(function (h2) { return cxVideos(h2, v); });
+    return getText(v, jar).then(function (h2) { return cxVideos(h2, v); });
   }).catch(function (e) { DBG.push("CX movie error: " + (e && e.message)); return []; });
 }
 
@@ -547,13 +549,12 @@ function movieStreams(info) {
     if (mmid && !cxHits.some(function (h) { return String(h.id) === String(mmid); })) cxHits.unshift({ id: mmid, series: false, title: info.name, year: info.year, category: "" });
     DBG.push("CX movie hits: " + cxHits.length);
     return Promise.all(cxHits.map(function (hit) {
-      return cxMovieLinks(hit.id).then(function (urls) {
-        return urls.map(function (u) { return makeStream("CineplexBD", u, hit.title + (hit.category ? " \u00b7 " + hit.category : ""), true); });
+      var jar = {};
+      return cxMovieLinks(hit.id, jar).then(function (urls) {
+        return urls.map(function (u) { return makeStream("CineplexBD", u, hit.title + (hit.category ? " \u00b7 " + hit.category : ""), true, jar); });
       });
     })).then(function (lists) {
       var cx = [].concat.apply([], lists);
-      // the cookies are only known once the pages were read: stamp them on every CineplexBD stream
-      cx.forEach(function (s) { if (s.headers && ckString()) s.headers["Cookie"] = ckString(); });
       // probe the first link the way the player will ask for it, and show the answer in the source title
       if (!cx.length) return cx;
       var ps = cx[0], ph = {}; for (var k in ps.headers) ph[k] = ps.headers[k]; ph["Range"] = "bytes=0-1";
@@ -666,14 +667,14 @@ function pickSeriesHit(list, info) {
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
 // ask for the playlist until the server stops answering 404 (max ~6 s), so the player's first request succeeds
-function warmUp(url) {
+function warmUp(url, jar) {
   var tries = 0;
   function go() {
     tries++;
     var h = { "User-Agent": UA, "Referer": CX + "/", "Accept": "*/*" };
-    if (ckString()) h["Cookie"] = ckString();
+    if (ckString(jar)) h["Cookie"] = ckString(jar);
     return fetch(url, { headers: h }).then(function (r) {
-      grabCookies(r);
+      grabCookies(r, jar);
       DBG.push("warm " + tries + ": HTTP " + r.status);
       if (r.ok || r.status !== 404 || tries >= 2) return r.ok;
       return sleep(900).then(go);
@@ -695,9 +696,10 @@ function seriesStreamsCx(info, season, episode, forcedId) {
   return found.then(function (hit) {
     if (!hit) { DBG.push("CX series: no match"); return []; }
     DBG.push("CX series: id " + hit.id + " " + hit.title);
+    var jar = {}; // this episode's own cookies: searches and other sources can no longer overwrite them
     var url = CX + "/watch.php?id=" + hit.id + "&series_id=" + hit.id +
               "&season=" + encodeURIComponent(season) + "&ep=" + encodeURIComponent(episode) + "&autoplay=1";
-    return getText(url).then(function (html) {
+    return getText(url, jar).then(function (html) {
       // the page lists the seasons it has; do not play season 1 when season N was asked for
       var opts = [], re = /<option\s+value="(\d+)"([^>]*)>/gi, m, selected = null;
       while ((m = re.exec(html))) { opts.push(m[1]); if (/selected/i.test(m[2])) selected = m[1]; }
@@ -712,13 +714,13 @@ function seriesStreamsCx(info, season, episode, forcedId) {
       var vids = cxVideos(html, url);
       DBG.push("CX series: " + vids.length + " link");
       // the server also hands out the video cookies on the meta call; ask for it, ignore errors
-      return getText(url + "&meta=1").catch(function () { return ""; }).then(function () {
-        DBG.push("cookies: " + (Object.keys(CK).join(",") || "none"));
+      return getText(url + "&meta=1", jar).catch(function () { return ""; }).then(function () {
+        DBG.push("cookies: " + (Object.keys(jar).join(",") || "none"));
         var label = hit.title + " S" + ("0" + season).slice(-2) + "E" + ("0" + episode).slice(-2);
         // the /hls/ playlist is made on demand and answers 404 until it is ready: ask once now, retry a few times
-        var warm = vids[0] && /\.m3u8/i.test(vids[0]) ? warmUp(vids[0]) : Promise.resolve();
+        var warm = vids[0] && /\.m3u8/i.test(vids[0]) ? warmUp(vids[0], jar) : Promise.resolve();
         return warm.then(function () {
-          return vids.map(function (u) { return makeStream("CineplexBD", u, label, true); });
+          return vids.map(function (u) { return makeStream("CineplexBD", u, label, true, jar); });
         });
       });
     });
@@ -732,7 +734,7 @@ var T0 = 0, SRCN = ["Cineplex", "FTP", "ST"], FIRSTHIT = false, ONFIRST = null, 
 function keepPart(i, p, gen, label) {
   return p.then(function (r) {
     if (gen !== CURGEN) return r || [];            // an older request that is still finishing must not touch the new one
-    PARTS[i] = r || []; DBG.push((label || SRCN[i]) + " done " + (Date.now() - T0) + " ms, " + PARTS[i].length + " link");
+    PARTS[i] = r || []; (function(){ var sec = ((Date.now() - T0) / 1000).toFixed(1) + "s"; PARTS[i].forEach(function (x) { x.name = x.name + " \u00b7 " + sec; }); })(); DBG.push((label || SRCN[i]) + " done " + (Date.now() - T0) + " ms, " + PARTS[i].length + " link");
     if (PARTS[i].length && !FIRSTHIT) { FIRSTHIT = true; try { if (ONFIRST) ONFIRST(); } catch (e) {} } // first links are in: do not wait for the slowest source
     return r || [];
   }, function () { return []; });
@@ -788,7 +790,7 @@ function directStreams(cpx, season, episode) {
 function debugStream() {
   try { console.log("[CineFlex] " + DBG.join(" | ")); } catch (e) {}
   // DIAGNOSIS BUILD: when nothing was found, show "CineFlex debug" rows; the reason is in the NAME so every app shows it
-  var rows = [{ name: "CineFlex debug v1.3.14", title: DBG.join(" | ").slice(0, 600), quality: "480p", url: CX + "/debug.mp4", headers: { "User-Agent": UA } }];
+  var rows = [{ name: "CineFlex debug v1.3.16", title: DBG.join(" | ").slice(0, 600), quality: "480p", url: CX + "/debug.mp4", headers: { "User-Agent": UA } }];
   DBG.slice(0, 7).forEach(function (line, i) {
     rows.push({ name: "dbg" + (i + 1) + ": " + String(line).slice(0, 110), title: String(line).slice(0, 300), quality: "480p", url: CX + "/debug" + (i + 1) + ".mp4", headers: { "User-Agent": UA } });
   });
