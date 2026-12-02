@@ -1,4 +1,4 @@
-// CineFlex scraper for Nuvio (Legacy tpk / plugin runtime).  v1.3.17
+// CineFlex scraper for Nuvio (Legacy tpk / plugin runtime).  v1.3.19
 // Sources: CineplexBD (new server), FTPBD (open folder listings), ShowTime (ISP-only).  Movies and series.
 //
 // New CineplexBD server (http://103.136.200.66):
@@ -316,6 +316,17 @@ var NO4K = /(^|[^a-z0-9])(4k|2160p|uhd)([^a-z0-9]|$)/i;
 var SEASRE = /season|^s\d{1,2}\b|^series[\s._-]*\d/i;
 var LISTC = {};
 var FTP_DEADLINE = 20000;
+// ShowTime (10.100.100.10) opens only on some networks: give it a short time, and if it did not answer
+// skip it for the next 10 minutes so it can never slow a request down on a network that has no access
+var ST_DEADLINE = 2500, ST_DOWN_UNTIL = 0;
+function stGuard(fn, tag) {
+  if (Date.now() < ST_DOWN_UNTIL) { DBG.push(tag + " skipped (no access)"); return Promise.resolve([]); }
+  var t = Date.now();
+  return within(fn(), ST_DEADLINE, tag).then(function (r) {
+    if ((!r || !r.length) && Date.now() - t >= ST_DEADLINE - 100) ST_DOWN_UNTIL = Date.now() + 600000;
+    return r || [];
+  });
+}
 
 // the engine limits how many requests a scraper may make, so only the folders that can hold the title are walked
 function pickRoots(roots, names, info) {
@@ -569,13 +580,13 @@ function movieStreams(info) {
         .catch(function (e) { DBG.push("CX probe error: " + (e && e.message) + " -> Cineplex link dropped"); return []; });
     });
   });
-  var stP = searchSt(info.name).then(function (r) {
+  var stP = stGuard(function () { return searchSt(info.name).then(function (r) {
     var out = [];
     (r && r.files || []).filter(function (h) { return titleMatches(h.title, null, info.name, info.year); }).forEach(function (h) {
       out.push(makeStream("ShowTime", h.url, h.title + (h.size ? " \u00b7 " + h.size : ""), false));
     });
     return out;
-  });
+  }); }, "ST movie");
   var ftpP = within(ftpMovie(info), FTP_DEADLINE, "FTP movie");
   // slots: 0 = FTP, 1 = Cineplex, 2 = ShowTime  ->  FTPBD is listed first for everything outside the Cineplex library
   return Promise.all([keepPart(0, ftpP, GEN, "FTP"), keepPart(1, cxP, GEN, "Cineplex"), keepPart(2, stP, GEN, "ST")]).then(function (r) {
@@ -744,7 +755,7 @@ function seriesStreams(info, season, episode) {
   return Promise.all([
     keepPart(0, within(ftpSeries(info, season, episode), FTP_DEADLINE, "FTP series"), GEN),
     keepPart(1, seriesStreamsCx(info, season, episode), GEN),
-    keepPart(2, seriesStreamsSt(info, season, episode), GEN)
+    keepPart(2, stGuard(function () { return seriesStreamsSt(info, season, episode); }, "ST series"), GEN)
   ]).then(function (r) {
     return r[0].concat(r[1]).concat(r[2]);
   });
@@ -790,7 +801,7 @@ function directStreams(cpx, season, episode) {
 function debugStream() {
   try { console.log("[CineFlex] " + DBG.join(" | ")); } catch (e) {}
   // DIAGNOSIS BUILD: when nothing was found, show "CineFlex debug" rows; the reason is in the NAME so every app shows it
-  var rows = [{ name: "CineFlex debug v1.3.17", title: DBG.join(" | ").slice(0, 600), quality: "480p", url: CX + "/debug.mp4", headers: { "User-Agent": UA } }];
+  var rows = [{ name: "CineFlex debug v1.3.19", title: DBG.join(" | ").slice(0, 600), quality: "480p", url: CX + "/debug.mp4", headers: { "User-Agent": UA } }];
   DBG.slice(0, 7).forEach(function (line, i) {
     rows.push({ name: "dbg" + (i + 1) + ": " + String(line).slice(0, 110), title: String(line).slice(0, 300), quality: "480p", url: CX + "/debug" + (i + 1) + ".mp4", headers: { "User-Agent": UA } });
   });
@@ -842,11 +853,29 @@ function getStreamsInner(tmdbId, mediaType, season, episode) {
 }
 
 // Nuvio decides about 4-5 s after asking: answer before that, always with something (a debug row says why)
+// phones often cannot decode 10-bit / HEVC: list those files after the ordinary ones (the order inside each group is kept)
+var HEAVY = /x\.?265|h\.?265|hevc|10[\s._-]?bit|hi10/i;
+function heavyFile(s) {
+  var t = "";
+  try { t = String(s.name || "") + " " + String(s.title || "") + " " + decodeURIComponent(String(s.url || "")); } catch (e) { t = String(s.name || "") + " " + String(s.title || "") + " " + String(s.url || ""); }
+  return HEAVY.test(t);
+}
+function orderStreams(list) {
+  var a = [], b = [];
+  (list || []).forEach(function (x) { (heavyFile(x) ? b : a).push(x); });
+  return a.concat(b);
+}
+// FTP / ShowTime links do not expire; Cineplex links are signed for a few hours
+function cacheTtl(streams) {
+  var cx = streams.some(function (x) { return x && x.name && String(x.name).indexOf("CineplexBD") === 0; });
+  return cx ? 90 * 60 * 1000 : 3 * 60 * 60 * 1000;
+}
+
 function getStreams(tmdbId, mediaType, season, episode) {
   var key = String(tmdbId) + "|" + mediaType + "|" + season + "|" + episode, nowMs = Date.now();
   var hit = CACHE[key];
   // a quick answer may have left slower sources unfinished; they keep running and are kept here, so a refresh / second look has them all
-  if (hit && nowMs - hit.t < 600000 && hit.streams.length) return Promise.resolve(hit.streams);
+  if (hit && nowMs - hit.t < (hit.ttl || 600000) && hit.streams.length) return Promise.resolve(hit.streams);
   var t0 = nowMs; T0 = t0; FIRSTHIT = false; ONFIRST = null; CURGEN++;
   var myGen = CURGEN;
   var work;
@@ -855,7 +884,7 @@ function getStreams(tmdbId, mediaType, season, episode) {
   work = work.catch(function (e) { DBG.push("error: " + (e && e.message)); return []; });
   work.then(function (o) {
     var real = (o || []).filter(function (x) { return x && !/\/debug\d*\.mp4$/.test(String(x.url)); });
-    if (real.length) CACHE[key] = { t: Date.now(), streams: real };
+    if (real.length) { real = orderStreams(real); CACHE[key] = { t: Date.now(), ttl: cacheTtl(real), streams: real }; }
   });
   // Nuvio Legacy (TV) decides after ~4.5 s; a desktop/browser host waits longer, so give slow FTP folders more time there
   var legacy = false; try { legacy = typeof globalThis !== "undefined" && typeof globalThis.__nuvioMapear === "function"; } catch (e) {}
@@ -870,9 +899,9 @@ function getStreams(tmdbId, mediaType, season, episode) {
   });
   return Promise.race([work, timer, early]).then(function (out) {
     DBG.push("sc: " + SCLOG.join("/")); DBG.push("took " + (Date.now() - t0) + " ms, cap " + CAP + (legacy ? " (legacy tv)" : " (desktop)"));
-    if (out && out.length) return out;
+    if (out && out.length) return orderStreams(out);
     var part = partsList();
-    if (part.length) { DBG.push("partial: " + part.length); return part; } // the sources that were ready in time
+    if (part.length) { DBG.push("partial: " + part.length); return orderStreams(part); } // the sources that were ready in time
     return debugStream();
   });
 }
