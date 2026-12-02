@@ -1,4 +1,4 @@
-// CineFlex scraper for Nuvio (Legacy tpk / plugin runtime).  v1.3.16
+// CineFlex scraper for Nuvio (Legacy tpk / plugin runtime).  v1.3.17
 // Sources: CineplexBD (new server), FTPBD (open folder listings), ShowTime (ISP-only).  Movies and series.
 //
 // New CineplexBD server (http://103.136.200.66):
@@ -577,8 +577,8 @@ function movieStreams(info) {
     return out;
   });
   var ftpP = within(ftpMovie(info), FTP_DEADLINE, "FTP movie");
-  // slots: 0 = ShowTime, 1 = FTP, 2 = Cineplex  ->  same order as before (other sources first, Cineplex after them)
-  return Promise.all([keepPart(0, stP, GEN, "ST"), keepPart(1, ftpP, GEN, "FTP"), keepPart(2, cxP, GEN, "Cineplex")]).then(function (r) {
+  // slots: 0 = FTP, 1 = Cineplex, 2 = ShowTime  ->  FTPBD is listed first for everything outside the Cineplex library
+  return Promise.all([keepPart(0, ftpP, GEN, "FTP"), keepPart(1, cxP, GEN, "Cineplex"), keepPart(2, stP, GEN, "ST")]).then(function (r) {
     return r[0].concat(r[1]).concat(r[2]);
   });
 }
@@ -730,7 +730,7 @@ function seriesStreamsCx(info, season, episode, forcedId) {
 // every source reports into PARTS as soon as it is done, so a slow source can never hold back a fast one
 var PARTS = [[], [], []];
 function partsList() { return PARTS[0].concat(PARTS[1]).concat(PARTS[2]); }
-var T0 = 0, SRCN = ["Cineplex", "FTP", "ST"], FIRSTHIT = false, ONFIRST = null, CURGEN = 0, CACHE = {};
+var T0 = 0, SRCN = ["FTP", "Cineplex", "ST"], FIRSTHIT = false, ONFIRST = null, CURGEN = 0, CACHE = {};
 function keepPart(i, p, gen, label) {
   return p.then(function (r) {
     if (gen !== CURGEN) return r || [];            // an older request that is still finishing must not touch the new one
@@ -742,8 +742,8 @@ function keepPart(i, p, gen, label) {
 function seriesStreams(info, season, episode) {
   var GEN = CURGEN;
   return Promise.all([
-    keepPart(0, seriesStreamsCx(info, season, episode), GEN),
-    keepPart(1, within(ftpSeries(info, season, episode), FTP_DEADLINE, "FTP series"), GEN),
+    keepPart(0, within(ftpSeries(info, season, episode), FTP_DEADLINE, "FTP series"), GEN),
+    keepPart(1, seriesStreamsCx(info, season, episode), GEN),
     keepPart(2, seriesStreamsSt(info, season, episode), GEN)
   ]).then(function (r) {
     return r[0].concat(r[1]).concat(r[2]);
@@ -790,7 +790,7 @@ function directStreams(cpx, season, episode) {
 function debugStream() {
   try { console.log("[CineFlex] " + DBG.join(" | ")); } catch (e) {}
   // DIAGNOSIS BUILD: when nothing was found, show "CineFlex debug" rows; the reason is in the NAME so every app shows it
-  var rows = [{ name: "CineFlex debug v1.3.16", title: DBG.join(" | ").slice(0, 600), quality: "480p", url: CX + "/debug.mp4", headers: { "User-Agent": UA } }];
+  var rows = [{ name: "CineFlex debug v1.3.17", title: DBG.join(" | ").slice(0, 600), quality: "480p", url: CX + "/debug.mp4", headers: { "User-Agent": UA } }];
   DBG.slice(0, 7).forEach(function (line, i) {
     rows.push({ name: "dbg" + (i + 1) + ": " + String(line).slice(0, 110), title: String(line).slice(0, 300), quality: "480p", url: CX + "/debug" + (i + 1) + ".mp4", headers: { "User-Agent": UA } });
   });
