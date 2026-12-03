@@ -1,4 +1,4 @@
-// CineFlex scraper for Nuvio (Legacy tpk / plugin runtime).  v1.3.19
+// CineFlex scraper for Nuvio (Legacy tpk / plugin runtime).  v1.3.20
 // Sources: CineplexBD (new server), FTPBD (open folder listings), ShowTime (ISP-only).  Movies and series.
 //
 // New CineplexBD server (http://103.136.200.66):
@@ -798,10 +798,12 @@ function directStreams(cpx, season, episode) {
   }).catch(function (e) { DBG.push("CX direct movie error: " + (e && e.message)); return []; });
 }
 
+var DEBUG_ROWS = false; // true = when nothing is found, show fake "CineFlex debug" rows that explain why (diagnosis only)
 function debugStream() {
   try { console.log("[CineFlex] " + DBG.join(" | ")); } catch (e) {}
+  if (!DEBUG_ROWS) return [];
   // DIAGNOSIS BUILD: when nothing was found, show "CineFlex debug" rows; the reason is in the NAME so every app shows it
-  var rows = [{ name: "CineFlex debug v1.3.19", title: DBG.join(" | ").slice(0, 600), quality: "480p", url: CX + "/debug.mp4", headers: { "User-Agent": UA } }];
+  var rows = [{ name: "CineFlex debug v1.3.20", title: DBG.join(" | ").slice(0, 600), quality: "480p", url: CX + "/debug.mp4", headers: { "User-Agent": UA } }];
   DBG.slice(0, 7).forEach(function (line, i) {
     rows.push({ name: "dbg" + (i + 1) + ": " + String(line).slice(0, 110), title: String(line).slice(0, 300), quality: "480p", url: CX + "/debug" + (i + 1) + ".mp4", headers: { "User-Agent": UA } });
   });
