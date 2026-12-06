@@ -1,4 +1,4 @@
-// CineFlex scraper for Nuvio (Legacy tpk / plugin runtime).  v1.3.20
+// CineFlex scraper for Nuvio (Legacy tpk / plugin runtime).  v1.3.21
 // Sources: CineplexBD (new server), FTPBD (open folder listings), ShowTime (ISP-only).  Movies and series.
 //
 // New CineplexBD server (http://103.136.200.66):
@@ -601,9 +601,14 @@ function stripSeason(t) {
 
 function noThe(s) { return s.replace(/^the /, ""); }
 
+// "Chaalchitro-The-Ekchala-Murders" on the server == "Chaalchitro: Ekchala Murders" on TMDB: ignore a "the" anywhere
+function noTheAny(s) { return s.replace(/(^| )the(?= |$)/g, " ").replace(/ +/g, " ").trim(); }
+
 function seriesNameMatches(folderTitle, wantName) {
   var bt = noThe(baseTitle(stripSeason(folderTitle))), want = noThe(norm(wantName));
-  return bt === want || bt.indexOf(want + " ") === 0 || (squash(bt) !== "" && squash(bt) === squash(want));
+  if (bt === want || bt.indexOf(want + " ") === 0 || (squash(bt) !== "" && squash(bt) === squash(want))) return true;
+  var b2 = noTheAny(bt), w2 = noTheAny(want);
+  return w2 !== "" && (b2 === w2 || b2.indexOf(w2 + " ") === 0 || (squash(b2) !== "" && squash(b2) === squash(w2)));
 }
 
 // season folder (or a pack with season sub-folders) -> [{s, n, url, name}] like the DFLIX app builds it
@@ -803,7 +808,7 @@ function debugStream() {
   try { console.log("[CineFlex] " + DBG.join(" | ")); } catch (e) {}
   if (!DEBUG_ROWS) return [];
   // DIAGNOSIS BUILD: when nothing was found, show "CineFlex debug" rows; the reason is in the NAME so every app shows it
-  var rows = [{ name: "CineFlex debug v1.3.20", title: DBG.join(" | ").slice(0, 600), quality: "480p", url: CX + "/debug.mp4", headers: { "User-Agent": UA } }];
+  var rows = [{ name: "CineFlex debug v1.3.21", title: DBG.join(" | ").slice(0, 600), quality: "480p", url: CX + "/debug.mp4", headers: { "User-Agent": UA } }];
   DBG.slice(0, 7).forEach(function (line, i) {
     rows.push({ name: "dbg" + (i + 1) + ": " + String(line).slice(0, 110), title: String(line).slice(0, 300), quality: "480p", url: CX + "/debug" + (i + 1) + ".mp4", headers: { "User-Agent": UA } });
   });
