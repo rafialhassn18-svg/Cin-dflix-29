@@ -1,4 +1,4 @@
-// CineFlex scraper for Nuvio (Legacy tpk / plugin runtime).  v1.3.25
+// CineFlex scraper for Nuvio (Legacy tpk / plugin runtime).  v1.3.26
 // Sources: CineplexBD (new server), FTPBD (open folder listings), ShowTime (ISP-only).  Movies and series.
 //
 // New CineplexBD server (http://103.136.200.66):
@@ -707,6 +707,15 @@ function warmUp(url, jar) {
   return go();
 }
 
+// status of the first bytes of a link, asked with the same headers the player gets (0 = no answer in time: keep the link)
+function cxProbe(u, jar) {
+  var h = { "User-Agent": UA, "Referer": CX + "/", "Range": "bytes=0-1", "Accept": "*/*" };
+  if (ckString(jar)) h["Cookie"] = ckString(jar);
+  return Promise.race([fetch(u, { headers: h }).then(function (r) { return r.status; }),
+                       new Promise(function (res) { setTimeout(function () { res(0); }, 2500); })])
+    .catch(function () { return 0; });
+}
+
 function seriesStreamsCx(info, season, episode, forcedId) {
   var mid = forcedId || manualId(MANUAL_SERIES, info);
   var found = mid ? Promise.resolve({ id: mid, series: true, title: info.name, year: info.year, category: "" })
@@ -740,7 +749,25 @@ function seriesStreamsCx(info, season, episode, forcedId) {
         // the /hls/ playlist is made on demand and answers 404 until it is ready: ask once now, retry a few times
         var warm = vids[0] && /\.m3u8/i.test(vids[0]) ? warmUp(vids[0], jar) : Promise.resolve();
         return warm.then(function () {
-          return vids.map(function (u) { return makeStream("CineplexBD", u, label, true, jar); });
+          var mk = function (list, j) { return list.map(function (u) { return makeStream("CineplexBD", u, label, true, j); }); };
+          if (!vids.length) return [];
+          // ask for the first link the way the phone player will; a refused link is not shown (it only ends in HTTP 403)
+          return cxProbe(vids[0], jar).then(function (st) {
+            DBG.push("CX series probe: " + st);
+            if (st < 400) return mk(vids, jar);
+            // refused: season 1 episode 1 can also be taken from the plain page the browser opens
+            if (Number(season) !== 1 || Number(episode) !== 1) return [];
+            var jar2 = {}, plain = CX + "/watch.php?id=" + hit.id;
+            return getText(plain, jar2).then(function (h2) {
+              var v2 = cxVideos(h2, plain);
+              if (!v2.length) return [];
+              var w2 = /\.m3u8/i.test(v2[0]) ? warmUp(v2[0], jar2) : Promise.resolve();
+              return w2.then(function () { return cxProbe(v2[0], jar2); }).then(function (st2) {
+                DBG.push("CX plain probe: " + st2);
+                return st2 < 400 ? mk(v2, jar2) : [];
+              });
+            }).catch(function () { return []; });
+          });
         });
       });
     });
@@ -813,7 +840,7 @@ function debugStream() {
   try { console.log("[CineFlex] " + DBG.join(" | ")); } catch (e) {}
   if (!DEBUG_ROWS) return [];
   // DIAGNOSIS BUILD: when nothing was found, show "CineFlex debug" rows; the reason is in the NAME so every app shows it
-  var rows = [{ name: "CineFlex debug v1.3.25", title: DBG.join(" | ").slice(0, 600), quality: "480p", url: CX + "/debug.mp4", headers: { "User-Agent": UA } }];
+  var rows = [{ name: "CineFlex debug v1.3.26", title: DBG.join(" | ").slice(0, 600), quality: "480p", url: CX + "/debug.mp4", headers: { "User-Agent": UA } }];
   DBG.slice(0, 7).forEach(function (line, i) {
     rows.push({ name: "dbg" + (i + 1) + ": " + String(line).slice(0, 110), title: String(line).slice(0, 300), quality: "480p", url: CX + "/debug" + (i + 1) + ".mp4", headers: { "User-Agent": UA } });
   });
