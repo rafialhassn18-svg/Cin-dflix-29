@@ -1,4 +1,4 @@
-// CineFlex scraper for Nuvio (Legacy tpk / plugin runtime).  v1.3.21
+// CineFlex scraper for Nuvio (Legacy tpk / plugin runtime).  v1.3.23
 // Sources: CineplexBD (new server), FTPBD (open folder listings), ShowTime (ISP-only).  Movies and series.
 //
 // New CineplexBD server (http://103.136.200.66):
@@ -301,13 +301,15 @@ var FTP_MOVIE_ROOTS = [
   ["Hindi Movies", "https://server3.ftpbd.net/FTP-3/Hindi%20Movies/"],
   ["South Indian Movies", "https://server3.ftpbd.net/FTP-3/South%20Indian%20Movies/"],
   ["Foreign Movies", "https://server3.ftpbd.net/FTP-3/Foreign%20Language%20Movies/"],
-  ["Bangla Collection", "https://server3.ftpbd.net/FTP-3/Bangla%20Collection/BANGLA/"],
+  ["Bangla Movies", "https://server3.ftpbd.net/FTP-3/Bangla-Collection/BANGLA/Kolkata-Bangla-Movies/"],
+  ["Bangla Movies (old path)", "https://server3.ftpbd.net/FTP-3/Bangla%20Collection/BANGLA/Kolkata-Bangla-Movies/"],
   ["Animation Movies", "https://server5.ftpbd.net/FTP-5/Animation%20Movies/"],
   ["Documentary", "https://server5.ftpbd.net/FTP-5/Documentary/"]
 ];
 var FTP_SERIES_ROOTS = [
   ["Hindi TV Series", "https://server3.ftpbd.net/FTP-3/Hindi%20TV%20Series/"],
-  ["Bengali TV Series", "https://server3.ftpbd.net/FTP-3/Bangla%20Collection/BANGLA/Web-Series/"],
+  ["Bengali TV Series", "https://server3.ftpbd.net/FTP-3/Bangla-Collection/BANGLA/Web-Series/"],
+  ["Bengali TV Series (old path)", "https://server3.ftpbd.net/FTP-3/Bangla%20Collection/BANGLA/Web-Series/"],
   ["Awards & TV Shows", "https://server7.ftpbd.net/FTP-7/Awards--TV-Shows/"],
   ["Anime & Cartoon", "https://server5.ftpbd.net/FTP-5/Anime--Cartoon-TV-Series/"],
   ["English & Foreign TV", "http://172.16.50.12/DHAKA-FLIX-12/TV-WEB-Series/"]
@@ -808,7 +810,7 @@ function debugStream() {
   try { console.log("[CineFlex] " + DBG.join(" | ")); } catch (e) {}
   if (!DEBUG_ROWS) return [];
   // DIAGNOSIS BUILD: when nothing was found, show "CineFlex debug" rows; the reason is in the NAME so every app shows it
-  var rows = [{ name: "CineFlex debug v1.3.21", title: DBG.join(" | ").slice(0, 600), quality: "480p", url: CX + "/debug.mp4", headers: { "User-Agent": UA } }];
+  var rows = [{ name: "CineFlex debug v1.3.23", title: DBG.join(" | ").slice(0, 600), quality: "480p", url: CX + "/debug.mp4", headers: { "User-Agent": UA } }];
   DBG.slice(0, 7).forEach(function (line, i) {
     rows.push({ name: "dbg" + (i + 1) + ": " + String(line).slice(0, 110), title: String(line).slice(0, 300), quality: "480p", url: CX + "/debug" + (i + 1) + ".mp4", headers: { "User-Agent": UA } });
   });
