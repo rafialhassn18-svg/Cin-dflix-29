@@ -1,4 +1,4 @@
-// CineFlex scraper for Nuvio (Legacy tpk / plugin runtime).  v1.3.23
+// CineFlex scraper for Nuvio (Legacy tpk / plugin runtime).  v1.3.25
 // Sources: CineplexBD (new server), FTPBD (open folder listings), ShowTime (ISP-only).  Movies and series.
 //
 // New CineplexBD server (http://103.136.200.66):
@@ -295,21 +295,21 @@ function dirScan(url) {
 }
 
 // ---- FTPBD (open "h5ai" folder listings: no login, no cookies) ----------------------------------
+// The FTPBD servers renamed their folders ("Hindi Movies" -> "Hindi-Movies"). Each root lists the new address first;
+// the third entry is the old address, tried only when the new one does not open.
 var FTP_MOVIE_ROOTS = [
-  ["English Movies", "https://server2.ftpbd.net/FTP-2/English%20Movies/"],
-  ["English Dual Audio", "https://server2.ftpbd.net/FTP-2/English%20Movies/Dual-Audio/"],
-  ["Hindi Movies", "https://server3.ftpbd.net/FTP-3/Hindi%20Movies/"],
-  ["South Indian Movies", "https://server3.ftpbd.net/FTP-3/South%20Indian%20Movies/"],
-  ["Foreign Movies", "https://server3.ftpbd.net/FTP-3/Foreign%20Language%20Movies/"],
-  ["Bangla Movies", "https://server3.ftpbd.net/FTP-3/Bangla-Collection/BANGLA/Kolkata-Bangla-Movies/"],
-  ["Bangla Movies (old path)", "https://server3.ftpbd.net/FTP-3/Bangla%20Collection/BANGLA/Kolkata-Bangla-Movies/"],
-  ["Animation Movies", "https://server5.ftpbd.net/FTP-5/Animation%20Movies/"],
+  ["English Movies", "https://server2.ftpbd.net/FTP-2/English-Movies/", "https://server2.ftpbd.net/FTP-2/English%20Movies/"],
+  ["English Dual Audio", "https://server2.ftpbd.net/FTP-2/English-Movies/Dual-Audio/", "https://server2.ftpbd.net/FTP-2/English%20Movies/Dual-Audio/"],
+  ["Hindi Movies", "https://server3.ftpbd.net/FTP-3/Hindi-Movies/", "https://server3.ftpbd.net/FTP-3/Hindi%20Movies/"],
+  ["South Indian Movies", "https://server3.ftpbd.net/FTP-3/South-Indian-Movies/", "https://server3.ftpbd.net/FTP-3/South%20Indian%20Movies/"],
+  ["Foreign Movies", "https://server3.ftpbd.net/FTP-3/Foreign-Language-Movies/", "https://server3.ftpbd.net/FTP-3/Foreign%20Language%20Movies/"],
+  ["Bangla Movies", "https://server3.ftpbd.net/FTP-3/Bangla-Collection/BANGLA/Kolkata-Bangla-Movies/", "https://server3.ftpbd.net/FTP-3/Bangla%20Collection/BANGLA/Kolkata-Bangla-Movies/"],
+  ["Animation Movies", "https://server5.ftpbd.net/FTP-5/Animation-Movies/", "https://server5.ftpbd.net/FTP-5/Animation%20Movies/"],
   ["Documentary", "https://server5.ftpbd.net/FTP-5/Documentary/"]
 ];
 var FTP_SERIES_ROOTS = [
-  ["Hindi TV Series", "https://server3.ftpbd.net/FTP-3/Hindi%20TV%20Series/"],
-  ["Bengali TV Series", "https://server3.ftpbd.net/FTP-3/Bangla-Collection/BANGLA/Web-Series/"],
-  ["Bengali TV Series (old path)", "https://server3.ftpbd.net/FTP-3/Bangla%20Collection/BANGLA/Web-Series/"],
+  ["Hindi TV Series", "https://server3.ftpbd.net/FTP-3/Hindi-TV-Series/", "https://server3.ftpbd.net/FTP-3/Hindi%20TV%20Series/"],
+  ["Bengali TV Series", "https://server3.ftpbd.net/FTP-3/Bangla-Collection/BANGLA/Web-Series/", "https://server3.ftpbd.net/FTP-3/Bangla%20Collection/BANGLA/Web-Series/"],
   ["Awards & TV Shows", "https://server7.ftpbd.net/FTP-7/Awards--TV-Shows/"],
   ["Anime & Cartoon", "https://server5.ftpbd.net/FTP-5/Anime--Cartoon-TV-Series/"],
   ["English & Foreign TV", "http://172.16.50.12/DHAKA-FLIX-12/TV-WEB-Series/"]
@@ -418,7 +418,9 @@ function letterRangeHas(name, chars) {
 
 // walk one root: title folder directly, else the year / letter sub-folders that can contain it
 function ftpFindDirs(root, wantYear, isMatch, firstChars) {
-  return listDirRx(root[1]).then(function (d) {
+  return listDirRx(root[1]).then(function (d0) {
+    return d0 || !root[2] ? d0 : listDirRx(root[2]); // new address first, the old one only if it does not open
+  }).then(function (d) {
     if (!d) { DBG.push("FTP " + root[0] + ": offline"); return []; }
     var hits = d.dirs.filter(function (x) { return isMatch(x.name); });
     if (hits.length) return hits;
@@ -748,6 +750,7 @@ function seriesStreamsCx(info, season, episode, forcedId) {
 // every source reports into PARTS as soon as it is done, so a slow source can never hold back a fast one
 var PARTS = [[], [], []];
 function partsList() { return PARTS[0].concat(PARTS[1]).concat(PARTS[2]); }
+var FIRSTSEEN = {}; // when the app first asked for this title/episode: the shown seconds count from there, not from the latest call
 var T0 = 0, SRCN = ["FTP", "Cineplex", "ST"], FIRSTHIT = false, ONFIRST = null, CURGEN = 0, CACHE = {};
 function keepPart(i, p, gen, label) {
   return p.then(function (r) {
@@ -810,7 +813,7 @@ function debugStream() {
   try { console.log("[CineFlex] " + DBG.join(" | ")); } catch (e) {}
   if (!DEBUG_ROWS) return [];
   // DIAGNOSIS BUILD: when nothing was found, show "CineFlex debug" rows; the reason is in the NAME so every app shows it
-  var rows = [{ name: "CineFlex debug v1.3.23", title: DBG.join(" | ").slice(0, 600), quality: "480p", url: CX + "/debug.mp4", headers: { "User-Agent": UA } }];
+  var rows = [{ name: "CineFlex debug v1.3.25", title: DBG.join(" | ").slice(0, 600), quality: "480p", url: CX + "/debug.mp4", headers: { "User-Agent": UA } }];
   DBG.slice(0, 7).forEach(function (line, i) {
     rows.push({ name: "dbg" + (i + 1) + ": " + String(line).slice(0, 110), title: String(line).slice(0, 300), quality: "480p", url: CX + "/debug" + (i + 1) + ".mp4", headers: { "User-Agent": UA } });
   });
@@ -885,7 +888,9 @@ function getStreams(tmdbId, mediaType, season, episode) {
   var hit = CACHE[key];
   // a quick answer may have left slower sources unfinished; they keep running and are kept here, so a refresh / second look has them all
   if (hit && nowMs - hit.t < (hit.ttl || 600000) && hit.streams.length) return Promise.resolve(hit.streams);
-  var t0 = nowMs; T0 = t0; FIRSTHIT = false; ONFIRST = null; CURGEN++;
+  var t0 = nowMs;
+  FIRSTSEEN[key] = (FIRSTSEEN[key] && nowMs - FIRSTSEEN[key] < 120000) ? FIRSTSEEN[key] : nowMs;
+  T0 = FIRSTSEEN[key]; FIRSTHIT = false; ONFIRST = null; CURGEN++;
   var myGen = CURGEN;
   var work;
   try { work = Promise.resolve(getStreamsInner(tmdbId, mediaType, season, episode)); }
